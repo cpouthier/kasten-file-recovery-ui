@@ -1,0 +1,136 @@
+{{- $oidc := eq .Values.auth.mode "oidc" }}
+{{- if not (has .Values.auth.mode (list "none" "oidc")) }}
+{{- fail "auth.mode must be none or oidc" }}
+{{- end }}
+{{- if and $oidc (or (not .Values.auth.oidc.issuerUrl) (not .Values.auth.oidc.clientId) (not .Values.auth.oidc.existingSecret)) }}
+{{- fail "auth.mode=oidc requires auth.oidc.issuerUrl, auth.oidc.clientId and auth.oidc.existingSecret" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "kfr.fullname" . }}
+  labels: {{- include "kfr.labels" . | nindent 4 }}
+spec:
+  # Sessions and their SSH keys live in memory: a single replica, and the old
+  # pod must be gone (sessions closed) before the new one cleans up.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {{- include "kfr.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "kfr.labels" . | nindent 8 }}
+        {{- with .Values.podLabels }}{{ toYaml . | nindent 8 }}{{ end }}
+      annotations:
+        checksum/config: {{ toJson (list .Values.auth .Values.restore .Values.namespaces) | sha256sum | trunc 16 }}
+        {{- with .Values.podAnnotations }}{{ toYaml . | nindent 8 }}{{ end }}
+    spec:
+      serviceAccountName: {{ include "kfr.fullname" . }}
+      terminationGracePeriodSeconds: 40
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: app
+          image: {{ include "kfr.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: LISTEN_ADDR
+              # Behind oauth2-proxy the app only listens on localhost, so the
+              # identity headers cannot be forged.
+              value: {{ ternary "127.0.0.1:8080" ":8080" $oidc | quote }}
+            - name: CLUSTER_NAME
+              value: {{ .Values.clusterName | quote }}
+            - name: KASTEN_NAMESPACE
+              value: {{ .Values.kastenNamespace | quote }}
+            - name: INSTANCE
+              value: {{ include "kfr.instance" . | quote }}
+            - name: HELPER_IMAGE
+              value: {{ include "kfr.image" . | quote }}
+            - name: NAMESPACE_INCLUDE
+              value: {{ .Values.namespaces.include | quote }}
+            - name: NAMESPACE_EXCLUDE
+              value: {{ .Values.namespaces.exclude | quote }}
+            - name: RESTORE_EXEC_ENABLED
+              value: {{ .Values.restore.exec.enabled | quote }}
+            - name: RESTORE_HELPER_ENABLED
+              value: {{ .Values.restore.helperPod.enabled | quote }}
+            - name: AUTH_MODE
+              value: {{ .Values.auth.mode | quote }}
+            {{- if $oidc }}
+            - name: OIDC_USERNAME_HEADER
+              value: {{ .Values.auth.oidc.usernameHeader | quote }}
+            - name: OIDC_USERNAME_PREFIX
+              value: {{ .Values.auth.oidc.usernamePrefix | quote }}
+            - name: OIDC_GROUPS_PREFIX
+              value: {{ .Values.auth.oidc.groupsPrefix | quote }}
+            {{- end }}
+          {{- if not $oidc }}
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 20
+          {{- end }}
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+        {{- if $oidc }}
+        - name: oauth2-proxy
+          image: "{{ .Values.auth.oidc.image.repository }}:{{ .Values.auth.oidc.image.tag }}"
+          args:
+            - --provider=oidc
+            - --oidc-issuer-url={{ .Values.auth.oidc.issuerUrl }}
+            - --client-id={{ .Values.auth.oidc.clientId }}
+            - --http-address=0.0.0.0:4180
+            - --upstream=http://127.0.0.1:8080/
+            - --scope={{ .Values.auth.oidc.scope }}
+            - --oidc-groups-claim={{ .Values.auth.oidc.groupsClaim }}
+            - --pass-user-headers=true
+            - --cookie-secure=true
+            - --skip-provider-button=true
+            - --reverse-proxy=true
+            - --silence-ping-logging=true
+            {{- range .Values.auth.oidc.emailDomains }}
+            - --email-domain={{ . }}
+            {{- end }}
+            {{- range .Values.auth.oidc.allowedGroups }}
+            - --allowed-group={{ . }}
+            {{- end }}
+            {{- with .Values.auth.oidc.redirectUrl }}
+            - --redirect-url={{ . }}
+            {{- end }}
+            {{- range .Values.auth.oidc.extraArgs }}
+            - {{ . }}
+            {{- end }}
+          env:
+            - name: OAUTH2_PROXY_CLIENT_SECRET
+              valueFrom: { secretKeyRef: { name: {{ .Values.auth.oidc.existingSecret }}, key: client-secret } }
+            - name: OAUTH2_PROXY_COOKIE_SECRET
+              valueFrom: { secretKeyRef: { name: {{ .Values.auth.oidc.existingSecret }}, key: cookie-secret } }
+          ports:
+            - name: proxy
+              containerPort: 4180
+          readinessProbe:
+            httpGet: { path: /ping, port: proxy }
+          livenessProbe:
+            httpGet: { path: /ping, port: proxy }
+            periodSeconds: 20
+          resources: {{- toYaml .Values.auth.oidc.resources | nindent 12 }}
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}

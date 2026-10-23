@@ -1,0 +1,124 @@
+image:
+  repository: docker.io/cpouthier/kasten-file-recovery-ui
+  # Defaults to the chart appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Name displayed in the UI header. Leave empty to show nothing.
+clusterName: ""
+
+# Namespace where Veeam Kasten is installed (SFTP pods of the File Recovery
+# Sessions run there).
+kastenNamespace: kasten-io
+
+namespaces:
+  # Regular expression, only matching namespaces are offered. Empty: all.
+  include: ""
+  # Regular expression, matching namespaces are never offered. The Veeam
+  # Kasten namespace is always excluded.
+  exclude: "^(kube-.*|kasten-io)$"
+
+restore:
+  exec:
+    # Write files through a running pod of the application (kubectl exec +
+    # tar). No downtime, the container image must provide tar.
+    # Grants pods/exec on all namespaces.
+    enabled: true
+  helperPod:
+    # Write files from a temporary pod that mounts the PVC. When the PVC is in
+    # use, the owning Deployment or StatefulSet is scaled to 0 during the
+    # restore, then scaled back. The temporary pod runs this image as root
+    # (to restore the original file owners), the namespace Pod Security level
+    # must allow it. Grants pod creation, scale and pods/exec on all namespaces.
+    enabled: true
+  # With both methods disabled the UI is download only.
+
+service:
+  type: ClusterIP
+  port: 80
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  host: file-recovery.example.com
+  annotations: {}
+  tls:
+    enabled: false
+    # Existing kubernetes.io/tls Secret
+    secretName: ""
+
+# OpenShift Route
+route:
+  enabled: false
+  host: ""
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
+
+auth:
+  # none: no authentication, anyone who reaches the UI can browse and restore
+  #       in the namespaces allowed above. Keep the Service ClusterIP and use
+  #       kubectl port-forward, or protect the URL by other means.
+  # oidc: login through an oauth2-proxy sidecar with any OIDC provider
+  #       (Keycloak, Entra ID, Dex, Okta...). Each action is then checked
+  #       against the Kubernetes RBAC of the user with a SubjectAccessReview:
+  #         list restore points  -> list restorepoints.apps.kio.kasten.io
+  #         browse and download  -> create filerecoverysessions.datamover.kio.kasten.io
+  #         restore to the PVC   -> create restoreactions.actions.kio.kasten.io
+  #       The k10-basic and k10-admin ClusterRoles of Veeam Kasten grant them.
+  mode: none
+  oidc:
+    issuerUrl: ""
+    clientId: ""
+    # Existing Secret with keys "client-secret" and "cookie-secret"
+    # (cookie-secret: 32 random bytes, e.g. `openssl rand -base64 32 | head -c 32`).
+    existingSecret: ""
+    # Public URL of the UI, used for the callback: https://<host>/oauth2/callback
+    redirectUrl: ""
+    scope: "openid email profile"
+    # Claim holding the groups in the ID token.
+    groupsClaim: groups
+    emailDomains: ["*"]
+    # Restrict access to members of these groups (requires the groups claim).
+    allowedGroups: []
+    # How the OIDC user maps to a Kubernetes user for the RBAC checks. Use the
+    # same claim and prefixes as the OIDC configuration of the API server (or
+    # of Veeam Kasten) so that the existing RoleBindings apply.
+    # X-Forwarded-Email, X-Forwarded-User (sub) or X-Forwarded-Preferred-Username
+    usernameHeader: X-Forwarded-Email
+    usernamePrefix: ""
+    groupsPrefix: ""
+    extraArgs: []
+    image:
+      repository: quay.io/oauth2-proxy/oauth2-proxy
+      tag: v7.12.0
+    resources:
+      requests: { cpu: 10m, memory: 32Mi }
+      limits: { memory: 128Mi }
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 512Mi
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]

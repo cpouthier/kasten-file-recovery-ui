@@ -1,0 +1,8 @@
+apiVersion: v2
+name: kasten-file-recovery-ui
+description: Web UI to browse Veeam Kasten exported restore points and restore individual files to a live PVC with File Recovery Sessions.
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+keywords: [kubernetes, veeam-kasten, backup, restore, file-recovery]
+home: https://github.com/cpouthier/kasten-file-recovery-ui

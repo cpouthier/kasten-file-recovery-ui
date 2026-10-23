@@ -1,0 +1,23 @@
+Kasten File Recovery UI {{ .Chart.AppVersion }} is deployed in namespace {{ .Release.Namespace }}.
+
+{{- if .Values.ingress.enabled }}
+Open: http{{ if .Values.ingress.tls.enabled }}s{{ end }}://{{ .Values.ingress.host }}
+{{- else if .Values.route.enabled }}
+Open the Route: oc get route {{ include "kfr.fullname" . }} -n {{ .Release.Namespace }}
+{{- else if eq .Values.service.type "LoadBalancer" }}
+Get the external IP, then open http://<EXTERNAL-IP>{{ if ne (int .Values.service.port) 80 }}:{{ .Values.service.port }}{{ end }}/
+  kubectl -n {{ .Release.Namespace }} get svc {{ include "kfr.fullname" . }}
+{{- else }}
+Access it locally:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "kfr.fullname" . }} 8080:{{ .Values.service.port }}
+  then open http://localhost:8080
+{{- end }}
+
+Authentication: {{ .Values.auth.mode }}
+{{- if and (eq .Values.auth.mode "none") (or .Values.ingress.enabled .Values.route.enabled (ne .Values.service.type "ClusterIP")) }}
+
+WARNING: the UI is exposed outside of the cluster WITHOUT authentication.
+Anyone who reaches it can browse exported volumes and restore files in the
+allowed namespaces. Set auth.mode=oidc or restrict access to the URL.
+{{- end }}
+Restore methods: exec={{ .Values.restore.exec.enabled }}, temporary pod={{ .Values.restore.helperPod.enabled }}

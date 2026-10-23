@@ -1,0 +1,92 @@
+{{- $exec := .Values.restore.exec.enabled }}
+{{- $helper := .Values.restore.helperPod.enabled }}
+# Cluster-wide permissions. Restore points and File Recovery Sessions live in
+# the application namespaces.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "kfr.fullname" . }}
+  labels: {{- include "kfr.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [apps.kio.kasten.io]
+    resources: [restorepoints, restorepoints/details]
+    verbs: [get, list]
+  - apiGroups: [datamover.kio.kasten.io]
+    resources: [filerecoverysessions]
+    verbs: [get, list, create, delete]
+  # Which pods mount the PVC, and whether it still exists.
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims, pods]
+    verbs: [get, list]
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets]
+    verbs: [get, list{{ if $helper }}, patch{{ end }}]
+{{- if or $exec $helper }}
+  # Restore: stream a tar archive into the application pod or the temporary pod.
+  - apiGroups: [""]
+    resources: [pods/exec]
+    verbs: [create, get]
+{{- end }}
+{{- if $helper }}
+  # Restore with a temporary pod: scale the workload down and back up.
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [create, delete]
+  - apiGroups: [apps]
+    resources: [deployments/scale, statefulsets/scale]
+    verbs: [get, update]
+{{- end }}
+{{- if eq .Values.auth.mode "oidc" }}
+  # Check the permissions of the logged-in user.
+  - apiGroups: [authorization.k8s.io]
+    resources: [subjectaccessreviews]
+    verbs: [create]
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "kfr.fullname" . }}
+  labels: {{- include "kfr.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "kfr.fullname" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "kfr.fullname" . }}
+    namespace: {{ .Release.Namespace }}
+---
+# Veeam Kasten only lets the application namespace reach the SFTP pod of a
+# session (NetworkPolicy), this app goes through an API server port-forward.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "kfr.fullname" . }}
+  namespace: {{ .Values.kastenNamespace }}
+  labels: {{- include "kfr.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [services]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [pods/portforward]
+    verbs: [create, get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "kfr.fullname" . }}
+  namespace: {{ .Values.kastenNamespace }}
+  labels: {{- include "kfr.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "kfr.fullname" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "kfr.fullname" . }}
+    namespace: {{ .Release.Namespace }}
