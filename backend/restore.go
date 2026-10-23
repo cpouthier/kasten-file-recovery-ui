@@ -18,6 +18,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/retry"
 )
 
 const (
@@ -441,26 +442,30 @@ func (s *server) patchWorkloadMeta(ctx context.Context, ns, kind, name string, r
 	return err
 }
 
+// setReplicas retries on conflicts: the workload controllers keep updating
+// the object status between the read and the write of the scale.
 func (s *server) setReplicas(ctx context.Context, ns, kind, name string, replicas int32) error {
-	switch kind {
-	case "Deployment":
-		sc, err := s.cs.AppsV1().Deployments(ns).GetScale(ctx, name, metav1.GetOptions{})
-		if err != nil {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		switch kind {
+		case "Deployment":
+			sc, err := s.cs.AppsV1().Deployments(ns).GetScale(ctx, name, metav1.GetOptions{})
+			if err != nil {
+				return err
+			}
+			sc.Spec.Replicas = replicas
+			_, err = s.cs.AppsV1().Deployments(ns).UpdateScale(ctx, name, sc, metav1.UpdateOptions{})
+			return err
+		case "StatefulSet":
+			sc, err := s.cs.AppsV1().StatefulSets(ns).GetScale(ctx, name, metav1.GetOptions{})
+			if err != nil {
+				return err
+			}
+			sc.Spec.Replicas = replicas
+			_, err = s.cs.AppsV1().StatefulSets(ns).UpdateScale(ctx, name, sc, metav1.UpdateOptions{})
 			return err
 		}
-		sc.Spec.Replicas = replicas
-		_, err = s.cs.AppsV1().Deployments(ns).UpdateScale(ctx, name, sc, metav1.UpdateOptions{})
-		return err
-	case "StatefulSet":
-		sc, err := s.cs.AppsV1().StatefulSets(ns).GetScale(ctx, name, metav1.GetOptions{})
-		if err != nil {
-			return err
-		}
-		sc.Spec.Replicas = replicas
-		_, err = s.cs.AppsV1().StatefulSets(ns).UpdateScale(ctx, name, sc, metav1.UpdateOptions{})
-		return err
-	}
-	return fmt.Errorf("unsupported workload kind %s", kind)
+		return fmt.Errorf("unsupported workload kind %s", kind)
+	})
 }
 
 // scaleDown records the replica count on the workload before scaling it to
@@ -469,7 +474,13 @@ func (s *server) scaleDown(ctx context.Context, ns string, w *workloadRef) error
 	if err := s.patchWorkloadMeta(ctx, ns, w.Kind, w.Name, &w.Replicas); err != nil {
 		return err
 	}
-	return s.setReplicas(ctx, ns, w.Kind, w.Name, 0)
+	if err := s.setReplicas(ctx, ns, w.Kind, w.Name, 0); err != nil {
+		if uerr := s.patchWorkloadMeta(context.Background(), ns, w.Kind, w.Name, nil); uerr != nil {
+			log.Printf("removing the scale-down marker of %s %s/%s: %v", w.Kind, ns, w.Name, uerr)
+		}
+		return err
+	}
+	return nil
 }
 
 func (s *server) scaleBack(ctx context.Context, ns, kind, name string, replicas int32) error {

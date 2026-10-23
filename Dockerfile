@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-ARG VERSION=1.0.0
+ARG VERSION=1.0.1
 
 FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS api
 ARG TARGETOS TARGETARCH VERSION
