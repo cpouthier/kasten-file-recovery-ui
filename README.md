@@ -1,6 +1,6 @@
 # Kasten File Recovery UI
 
-**v1.0.1**, a web interface for the Veeam Kasten **File Recovery Sessions** API. It lets an application owner browse the files of an exported restore point and bring back a single file or folder, without restoring the whole application.
+**v1.0.2**, a web interface for the Veeam Kasten **File Recovery Sessions** API. It lets an application owner browse the files of an exported restore point and bring back a single file or folder, without restoring the whole application.
 
 Veeam Kasten exposes File Recovery Sessions only as a Kubernetes custom resource (`FileRecoverySession`, `datamover.kio.kasten.io/v1alpha1`) and an SFTP endpoint. The dashboard has no screen for it. This app drives that API from a browser: pick a namespace, a restore point and a volume, browse the files, then download them or write them back to the live PVC.
 
@@ -232,5 +232,6 @@ The progress shows each step, the files and bytes written, and the final destina
 
 | Version | Changes |
 |---------|---------|
+| 1.0.2 | Security: Go dependencies golang.org/x/crypto 0.59.0 (GO-2026-5932) and golang.org/x/net 0.63.0 (GO-2026-6860, 6866), rebuilt with the latest Go 1.26 and Alpine 3.22 patches |
 | 1.0.1 | Fixed: the temporary pod restore failed with "the object has been modified" when the Deployment or StatefulSet controller updated the workload while it was being scaled down, scaling now retries on conflicts. A failed scale down no longer leaves the `kasten-file-recovery-ui/scaled-down` label and replica annotation on the workload |
 | 1.0.0 | First release: catalog of exported restore points and their PVCs, File Recovery Sessions with in-memory SSH keys and host key verification, SFTP through an API server port-forward, file browser, file and folder download, restore to a new folder or in place through a running pod (with subPath support) or a temporary pod with automatic scale down and back, crash recovery of sessions, temporary pods and scaled workloads, optional OIDC with per-action Kubernetes RBAC checks, light and dark themes, Helm chart with Ingress, OpenShift Route and per-method RBAC, multi-arch image |
